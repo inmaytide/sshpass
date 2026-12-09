@@ -63,8 +63,6 @@ go build -o sshpass .
 
 配置文件和密钥文件的权限均为 `0600`。同时取得这两个文件的人可以解密密码。备份时应限制访问权限，密钥丢失后无法恢复原密码。
 
-从旧版升级后，运行 `sshpass list` 即可触发自动迁移。旧版在 macOS 上使用 `~/Library/Application Support/sshpass/profiles.json`，在 Linux 上使用 `$XDG_CONFIG_HOME/sshpass/profiles.json`，未设置该变量时使用 `~/.config/sshpass/profiles.json`。程序验证新配置可解密且内容一致后，会删除旧的明文文件。如果新旧配置同时存在且内容不同，程序会保留两个文件并提示路径。
-
 ## 开发与验证
 
 - [main.go](main.go) 处理命令、配置增删改和 OpenSSH 调用。
