@@ -20,11 +20,11 @@ func TestProfileLifecycle(t *testing.T) {
 	defer func() { os.Stdin = stdin }()
 	path := filepath.Join(t.TempDir(), "sshpass", "profiles.json")
 	initial := profile{Name: "测试", Port: 22}
-	item, err := readProfile(bufio.NewReader(strings.NewReader("localhost\n\nroot\n example \n")), initial)
+	item, err := readProfile(bufio.NewReader(strings.NewReader("localhost\n\nroot\n\n\n example \n")), initial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item.Port != 22 || item.User != "root" || item.Password != " example " {
+	if item.Port != 22 || item.User != "root" || item.Group != "default" || item.Password != " example " {
 		t.Fatal("Default port, full username, or password whitespace was not preserved")
 	}
 	if err := update(path, "add", initial, item); err != nil {
@@ -37,7 +37,7 @@ func TestProfileLifecycle(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("配置权限为 %o", info.Mode().Perm())
 	}
-	edited, err := readProfile(bufio.NewReader(strings.NewReader("\n2222\n\n\n")), item)
+	edited, err := readProfile(bufio.NewReader(strings.NewReader("\n2222\n\nproduction\n\n\n")), item)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestProfileLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	profiles, err := load(path)
-	if err != nil || len(profiles) != 1 || profiles[0] != edited || edited.Port != 2222 || edited.User != "root" || edited.Password != item.Password {
+	if err != nil || len(profiles) != 1 || profiles[0] != edited || edited.Port != 2222 || edited.User != "root" || edited.Group != "production" || edited.Password != item.Password {
 		t.Fatalf("读取修改后的配置失败，读取错误：%v", err)
 	}
 	if err := update(path, "delete", item, item); err == nil {
@@ -100,7 +100,7 @@ func TestMigrateEncryptsLegacyPassword(t *testing.T) {
 		t.Fatalf("旧文件应已移除，得到 %v", err)
 	}
 	profiles, err := load(path)
-	if err != nil || len(profiles) != 1 || profiles[0].Password != password {
+	if err != nil || len(profiles) != 1 || profiles[0].Password != password || profiles[0].groupName() != "default" {
 		t.Fatalf("迁移后应能解密原密码，读取错误：%v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -124,5 +124,49 @@ func TestMigrateEncryptsLegacyPassword(t *testing.T) {
 	}
 	if _, err := load(path); err == nil {
 		t.Fatal("配置地址遭到修改后应无法解密")
+	}
+}
+
+func TestPrivateKeyProfile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "profiles.json")
+	keyPath := filepath.Join(dir, "my SSH key")
+	existing := profile{Name: "server", Host: "localhost", Port: 22, User: "root", Password: "old password"}
+	input := bufio.NewReader(strings.NewReader("\n\n\n\nkey\n" + keyPath + "\n"))
+	item, err := readProfile(input, existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.PrivateKey != keyPath || item.Password != "" {
+		t.Fatal("Switching to key authentication must retain the path and clear the password")
+	}
+	if err := update(path, "add", profile{}, item); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := load(path)
+	if err != nil || len(profiles) != 1 || profiles[0] != item {
+		t.Fatalf("Unable to read key profile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "key")); !os.IsNotExist(err) {
+		t.Fatalf("A key-only configuration should not generate a password encryption key: %v", err)
+	}
+
+	script := `#!/bin/sh
+set -eu
+[ "$5" = "-o" ]
+[ "$6" = "PreferredAuthentications=publickey" ]
+[ "$8" = "IdentitiesOnly=yes" ]
+[ "$9" = "-i" ]
+[ "${10}" = "$EXPECTED_PRIVATE_KEY" ]
+[ -z "${SSHPASS_INTERNAL_PROFILE:-}" ]
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("EXPECTED_PRIVATE_KEY", keyPath)
+	t.Setenv(askpassProfile, "")
+	if err := connect(item); err != nil {
+		t.Fatal(err)
 	}
 }

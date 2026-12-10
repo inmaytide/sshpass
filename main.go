@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,17 +15,26 @@ import (
 )
 
 type profile struct {
-	Name     string `json:"name"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Password string `json:"password"`
+	Name       string `json:"name"`
+	Group      string `json:"group,omitempty"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	User       string `json:"user"`
+	Password   string `json:"password,omitempty"`
+	PrivateKey string `json:"private_key,omitempty"`
 }
 
 const (
 	askpassProfile  = "SSHPASS_INTERNAL_PROFILE"
 	askpassEndpoint = "SSHPASS_INTERNAL_ENDPOINT"
 )
+
+func (item profile) groupName() string {
+	if name := strings.TrimSpace(item.Group); name != "" {
+		return name
+	}
+	return "default"
+}
 
 func (item profile) endpoint() string {
 	return fmt.Sprintf("%s@%s:%d", item.User, item.Host, item.Port)
@@ -61,8 +71,8 @@ func run(args []string) error {
 			return errors.New("SSH profile no longer exists")
 		}
 		item := profiles[index]
-		if item.endpoint() != os.Getenv(askpassEndpoint) {
-			return errors.New("SSH profile endpoint has changed")
+		if item.PrivateKey != "" || item.endpoint() != os.Getenv(askpassEndpoint) {
+			return errors.New("SSH profile endpoint or authentication method has changed")
 		}
 		_, err = fmt.Fprintln(os.Stdout, item.Password)
 		return err
@@ -114,6 +124,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	slices.SortStableFunc(profiles, func(a, b profile) int {
+		return strings.Compare(a.groupName(), b.groupName())
+	})
 	reader := bufio.NewReader(os.Stdin)
 	if name == "" && len(profiles) == 0 {
 		fmt.Println("No SSH profiles. Run sshpass add NAME to create one.")
@@ -250,6 +263,38 @@ func readProfile(reader *bufio.Reader, item profile) (profile, error) {
 	if item.User == "" || strings.ContainsAny(item.User, " \t\r\n\x00") {
 		return item, errors.New("Enter a valid SSH username")
 	}
+	item.Group, err = field(reader, "Group", item.groupName())
+	if err != nil {
+		return item, err
+	}
+	if strings.ContainsAny(item.Group, "\r\n\t\x00\x1b") {
+		return item, errors.New("Enter a valid group name")
+	}
+	method := "password"
+	if item.PrivateKey != "" {
+		method = "key"
+	}
+	method, err = field(reader, "Authentication (password/key)", method)
+	if err != nil {
+		return item, err
+	}
+	switch strings.ToLower(method) {
+	case "key":
+		path, err := field(reader, "Private key path", item.PrivateKey)
+		if err != nil {
+			return item, err
+		}
+		item.PrivateKey, err = privateKeyPath(path)
+		if err != nil {
+			return item, err
+		}
+		item.Password = ""
+		return item, nil
+	case "password":
+		item.PrivateKey = ""
+	default:
+		return item, errors.New("Choose password or key authentication")
+	}
 	password, err := readPassword(reader, item.Password != "")
 	if err != nil {
 		return item, err
@@ -263,6 +308,20 @@ func readProfile(reader *bufio.Reader, item profile) (profile, error) {
 	return item, nil
 }
 
+func privateKeyPath(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("Enter a private key path")
+	}
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(home, path[2:])
+	}
+	return filepath.Abs(path)
+}
+
 func readPassword(reader *bufio.Reader, keep bool) (string, error) {
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -273,7 +332,7 @@ func readPassword(reader *bufio.Reader, keep bool) (string, error) {
 		if !interactive {
 			return "", errors.New("Unable to read terminal settings for hidden password input")
 		}
-		restore, err := setTerminalMode(state, "-echo")
+		restore, err := setTerminalMode(state, nil, "-echo")
 		if err != nil {
 			return "", err
 		}
@@ -289,18 +348,24 @@ func readPassword(reader *bufio.Reader, keep bool) (string, error) {
 }
 
 func connect(item profile) error {
-	executable, err := os.Executable()
-	if err != nil {
-		return err
+	args := []string{"-F", "/dev/null", "-o", "StrictHostKeyChecking=accept-new"}
+	var env []string
+	if item.PrivateKey != "" {
+		args = append(args, "-o", "PreferredAuthentications=publickey",
+			"-o", "IdentitiesOnly=yes", "-i", item.PrivateKey)
+	} else {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		args = append(args, "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1")
+		env = append(os.Environ(),
+			"SSH_ASKPASS="+executable, "SSH_ASKPASS_REQUIRE=force",
+			askpassProfile+"="+item.Name, askpassEndpoint+"="+item.endpoint())
 	}
-	cmd := exec.Command("ssh", "-F", "/dev/null",
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "PreferredAuthentications=password",
-		"-o", "NumberOfPasswordPrompts=1",
-		"-p", strconv.Itoa(item.Port), "-l", item.User, "--", item.Host)
-	cmd.Env = append(os.Environ(),
-		"SSH_ASKPASS="+executable, "SSH_ASKPASS_REQUIRE=force",
-		askpassProfile+"="+item.Name, askpassEndpoint+"="+item.endpoint())
+	args = append(args, "-p", strconv.Itoa(item.Port), "-l", item.User, "--", item.Host)
+	cmd := exec.Command("ssh", args...)
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("SSH connection ended: %w", err)

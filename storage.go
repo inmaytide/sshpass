@@ -61,11 +61,17 @@ func load(path string) ([]profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := configCipher(path, false)
-	if err != nil {
-		return nil, err
-	}
+	var aead cipher.AEAD
 	for i, item := range profiles {
+		if item.PrivateKey != "" && item.Password == "" {
+			continue
+		}
+		if aead == nil {
+			aead, err = configCipher(path, false)
+			if err != nil {
+				return nil, err
+			}
+		}
 		encrypted, err := base64.StdEncoding.DecodeString(item.Password)
 		if err != nil || len(encrypted) < aead.NonceSize()+aead.Overhead() {
 			return nil, fmt.Errorf("Invalid encrypted password format for profile %q", item.Name)
@@ -86,12 +92,19 @@ func passwordContext(item profile) []byte {
 
 // Call save and configCipher with create=true only while holding the config lock.
 func save(path string, profiles []profile) error {
-	aead, err := configCipher(path, true)
-	if err != nil {
-		return err
-	}
+	var aead cipher.AEAD
 	encrypted := slices.Clone(profiles)
 	for i, item := range encrypted {
+		if item.PrivateKey != "" && item.Password == "" {
+			continue
+		}
+		if aead == nil {
+			var err error
+			aead, err = configCipher(path, true)
+			if err != nil {
+				return err
+			}
+		}
 		nonce := make([]byte, aead.NonceSize())
 		if _, err := rand.Read(nonce); err != nil {
 			return err

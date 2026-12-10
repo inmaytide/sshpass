@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 func terminalState() (string, bool) {
@@ -19,7 +20,7 @@ func terminalState() (string, bool) {
 	return strings.TrimSpace(string(output)), err == nil
 }
 
-func setTerminalMode(state string, args ...string) (func(), error) {
+func setTerminalMode(state string, afterRestore func(), args ...string) (func(), error) {
 	set := func(args ...string) error {
 		cmd := exec.Command("stty", args...)
 		cmd.Stdin = os.Stdin
@@ -35,16 +36,21 @@ func setTerminalMode(state string, args ...string) (func(), error) {
 	restored := make(chan struct{})
 	go func() {
 		defer close(restored)
+		var received os.Signal
 		select {
-		case received := <-signals:
-			_ = set(state)
+		case received = <-signals:
+		case <-done:
+		}
+		_ = set(state)
+		if afterRestore != nil {
+			afterRestore()
+		}
+		if received != nil {
 			signal.Stop(signals)
 			if received == syscall.SIGTERM {
 				os.Exit(143)
 			}
 			os.Exit(130)
-		case <-done:
-			_ = set(state)
 		}
 	}()
 	return func() {
@@ -55,7 +61,12 @@ func setTerminalMode(state string, args ...string) (func(), error) {
 }
 
 func printProfiles(profiles []profile) {
+	group := ""
 	for i, item := range profiles {
+		if item.groupName() != group {
+			group = item.groupName()
+			fmt.Printf("[%s]\n", group)
+		}
 		fmt.Printf("%d. %s  %s\n", i+1, item.Name, item.endpoint())
 	}
 }
@@ -76,41 +87,63 @@ func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int
 		return number - 1, nil
 	}
 
-	restore, err := setTerminalMode(state, "-echo", "-icanon", "min", "1", "time", "0")
+	showCursor := func() { fmt.Fprint(os.Stderr, "\x1b[?25h") }
+	restore, err := setTerminalMode(state, showCursor, "-echo", "-icanon", "min", "1", "time", "0")
 	if err != nil {
 		return -1, err
 	}
 	defer restore()
-	fmt.Fprintf(os.Stderr, "Select an SSH profile to %s (Up/Down, Enter to select, q to quit)\n", action)
+	fmt.Fprint(os.Stderr, "\x1b[?25l")
+	fmt.Fprintf(os.Stderr, "Select an SSH profile to %s (Up/Down, Enter, / to filter, q to quit)\n", action)
 	selected, first := 0, 0
 	const pageSize = 8
-	rows := min(len(profiles), pageSize)
+	var query []rune
+	searching := false
+	matches := matchingProfiles(profiles, "")
 	for {
-		for i, item := range profiles[first : first+rows] {
+		group := ""
+		renderedRows := 0
+		if searching {
+			fmt.Fprintf(os.Stderr, "Filter (Ctrl+U to clear): %s\n", string(query))
+			renderedRows++
+		}
+		if len(matches) == 0 {
+			fmt.Fprintln(os.Stderr, "No matching profiles")
+			renderedRows++
+		}
+		rows := min(len(matches), pageSize)
+		for i, index := range matches[first : first+rows] {
+			item := profiles[index]
+			if item.groupName() != group {
+				group = item.groupName()
+				fmt.Fprintf(os.Stderr, "\r[%s]\n", group)
+				renderedRows++
+			}
 			marker := " "
 			if first+i == selected {
 				marker = ">"
 			}
-			fmt.Fprintf(os.Stderr, "\r\x1b[2K%s %d. %s  %s\n", marker, first+i+1, item.Name, item.endpoint())
+			fmt.Fprintf(os.Stderr, "\r%s %d. %s  %s\n", marker, index+1, item.Name, item.endpoint())
+			renderedRows++
 		}
-		for {
-			key, err := reader.ReadByte()
+
+		key, _, err := reader.ReadRune()
+		if err != nil {
+			return -1, err
+		}
+		switch {
+		case key == '\r' || key == '\n':
+			if len(matches) > 0 {
+				return matches[selected], nil
+			}
+		case key == 4 || (key == 'q' && !searching):
+			return -1, nil
+		case key == 27:
+			prefix, err := reader.ReadByte()
 			if err != nil {
 				return -1, err
 			}
-			switch key {
-			case '\r', '\n':
-				return selected, nil
-			case 'q', 4:
-				return -1, nil
-			case 27:
-				prefix, err := reader.ReadByte()
-				if err != nil {
-					return -1, err
-				}
-				if prefix != '[' && prefix != 'O' {
-					continue
-				}
+			if prefix == '[' || prefix == 'O' {
 				direction, err := reader.ReadByte()
 				if err != nil {
 					return -1, err
@@ -119,17 +152,42 @@ func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int
 				case 'A':
 					selected = max(0, selected-1)
 				case 'B':
-					selected = min(len(profiles)-1, selected+1)
-				default:
-					continue
+					selected = max(0, min(len(matches)-1, selected+1))
 				}
-			default:
-				continue
 			}
-			break
+		case key == 21:
+			searching, query = false, nil
+		case !searching && key == '/':
+			searching = true
+		case searching && (key == 8 || key == 127):
+			if len(query) > 0 {
+				query = query[:len(query)-1]
+			}
+		case searching && unicode.IsPrint(key):
+			query = append(query, key)
+		}
+
+		if key != 27 {
+			matches = matchingProfiles(profiles, string(query))
+			selected, first = 0, 0
+			rows = min(len(matches), pageSize)
 		}
 		first = min(first, selected)
-		first = max(first, selected-rows+1)
-		fmt.Fprintf(os.Stderr, "\x1b[%dA", rows)
+		first = max(first, selected-max(1, rows)+1)
+		fmt.Fprintf(os.Stderr, "\x1b[%dA\r\x1b[J", renderedRows)
 	}
+}
+
+func matchingProfiles(profiles []profile, query string) []int {
+	query = strings.ToLower(strings.TrimSpace(query))
+	var matches []int
+	for i, item := range profiles {
+		for _, field := range []string{item.Name, item.groupName(), item.Host, item.User} {
+			if strings.Contains(strings.ToLower(field), query) {
+				matches = append(matches, i)
+				break
+			}
+		}
+	}
+	return matches
 }
