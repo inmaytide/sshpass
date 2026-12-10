@@ -47,11 +47,16 @@ go build -o sshpass .
 | 命令 | 用途 |
 | --- | --- |
 | `sshpass` | 打开配置菜单并连接 |
-| `sshpass list` | 列出配置名称和连接地址 |
-| `sshpass add NAME` | 创建具名配置 |
-| `sshpass edit [NAME]` | 编辑配置，省略名称时从菜单选择 |
-| `sshpass delete [NAME]` | 删除配置，省略名称时从菜单选择并确认，指定名称时直接删除 |
+| `sshpass -c NAME/IP [-g GROUP]` | 按名称或 IP 直接连接已保存的配置 |
+| `sshpass list` / `sshpass -l` | 列出配置名称和连接地址 |
+| `sshpass add NAME` / `sshpass -a NAME` | 创建具名配置 |
+| `sshpass edit [NAME]` / `sshpass -e [NAME/IP [-g GROUP]]` | 编辑配置，省略参数时从菜单选择 |
+| `sshpass delete [NAME]` / `sshpass -d [NAME/IP [-g GROUP]]` | 删除配置，省略参数时从菜单选择并确认，指定目标时直接删除 |
 | `sshpass --help` | 查看用法 |
+
+`sshpass -c NAME/IP -g GROUP` 仅在指定分组内查找。省略 `-g` 时，`-c` 按配置文件中的顺序选取第一条匹配项。匹配时优先查找配置名称，再按主机地址查找。不同分组可以使用相同的配置名称。
+
+`-e` 和 `-d` 支持用 `-g GROUP` 限定分组，也优先匹配配置名称。匹配到多个配置时，菜单只列出匹配项。通过菜单删除时需要再次确认。
 
 三个菜单均可用 **↑ / ↓** 移动、**Enter** 选择、**q** 退出。按 **/** 开始输入筛选词，可按配置名、分组、主机或用户名实时过滤，匹配不区分大小写。按 **Backspace** 删除最后一个字符，按 **Ctrl+U** 清除筛选并返回完整列表。标准输入来自管道时，可以按提示输入编号。编辑时，直接回车保留该字段的原值。通过菜单删除时输入 `y` 确认，直接回车取消。
 

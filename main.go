@@ -26,6 +26,7 @@ type profile struct {
 
 const (
 	askpassProfile  = "SSHPASS_INTERNAL_PROFILE"
+	askpassGroup    = "SSHPASS_INTERNAL_GROUP"
 	askpassEndpoint = "SSHPASS_INTERNAL_ENDPOINT"
 )
 
@@ -66,7 +67,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		index := find(profiles, name)
+		index := findInGroup(profiles, name, os.Getenv(askpassGroup))
 		if index < 0 {
 			return errors.New("SSH profile no longer exists")
 		}
@@ -80,30 +81,59 @@ func run(args []string) error {
 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println("Usage: sshpass [list | add NAME | edit [NAME] | delete [NAME]]")
+		fmt.Println("       sshpass -c NAME/IP [-g GROUP] | -l | -a NAME | -e [NAME/IP [-g GROUP]] | -d [NAME/IP [-g GROUP]]")
 		return nil
 	}
 	command, name := "", ""
+	group := ""
 	if len(args) > 0 {
 		command = args[0]
+	}
+	matchIP := false
+	switch command {
+	case "-c":
+		command, matchIP = "connect", true
+	case "-l":
+		command = "list"
+	case "-a":
+		command = "add"
+	case "-e":
+		command, matchIP = "edit", true
+	case "-d":
+		command, matchIP = "delete", true
+	case "connect":
+		return errors.New("Unknown command. Run sshpass --help for usage.")
 	}
 	switch command {
 	case "", "list":
 		if len(args) > 1 {
 			return errors.New("Usage: sshpass [list]")
 		}
-	case "add", "edit", "delete":
-		usage := "NAME"
-		if command != "add" {
-			usage = "[NAME]"
+	case "add", "edit", "delete", "connect":
+		target := "NAME"
+		if matchIP {
+			target = "NAME/IP [-g GROUP]"
 		}
-		if len(args) > 2 || (command == "add" && len(args) != 2) {
-			return fmt.Errorf("Usage: sshpass %s %s", command, usage)
+		optional := command == "edit" || command == "delete"
+		if optional {
+			target = "[" + target + "]"
 		}
-		if len(args) == 2 {
+		usage := fmt.Errorf("Usage: sshpass %s %s", args[0], target)
+		switch {
+		case len(args) == 1 && optional:
+		case len(args) == 2, len(args) == 4 && matchIP:
 			name = args[1]
 			if name == "" || strings.ContainsAny(name, "\r\n\t") {
-				return fmt.Errorf("Usage: sshpass %s %s", command, usage)
+				return usage
 			}
+			if len(args) == 4 {
+				group = strings.TrimSpace(args[3])
+				if args[2] != "-g" || group == "" || strings.ContainsAny(args[3], "\r\n\t") {
+					return usage
+				}
+			}
+		default:
+			return usage
 		}
 	default:
 		return errors.New("Unknown command. Run sshpass --help for usage.")
@@ -124,9 +154,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	slices.SortStableFunc(profiles, func(a, b profile) int {
-		return strings.Compare(a.groupName(), b.groupName())
-	})
+	if command != "connect" {
+		slices.SortStableFunc(profiles, func(a, b profile) int {
+			return strings.Compare(a.groupName(), b.groupName())
+		})
+	}
 	reader := bufio.NewReader(os.Stdin)
 	if name == "" && len(profiles) == 0 {
 		fmt.Println("No SSH profiles. Run sshpass add NAME to create one.")
@@ -136,39 +168,43 @@ func run(args []string) error {
 		printProfiles(profiles)
 		return nil
 	}
-	if name == "" {
-		action := command
-		if action == "" {
-			action = "connect"
-		}
-		index, err := selectProfile(reader, profiles, action)
-		if err != nil || index < 0 {
-			return err
-		}
-		selected := profiles[index]
-		if command == "" {
-			return connect(selected)
-		}
-		name = selected.Name
-		if command == "delete" {
-			answer, err := prompt(reader, fmt.Sprintf("Delete profile %q? [y/N]", name))
-			if err != nil || !strings.EqualFold(answer, "y") {
-				return err
-			}
-		}
-	}
 
-	index := find(profiles, name)
 	item := profile{Name: name, Port: 22}
-	if command == "add" {
-		if index >= 0 {
-			return fmt.Errorf("Profile %q already exists", name)
+	if command != "add" {
+		candidates := profiles
+		if name != "" {
+			candidates = findTargetProfiles(profiles, name, group, matchIP)
 		}
-	} else {
-		if index < 0 {
+		if len(candidates) == 0 {
+			if group != "" {
+				return fmt.Errorf("Profile %q not found in group %q", name, group)
+			}
 			return fmt.Errorf("Profile %q not found", name)
 		}
-		item = profiles[index]
+		if command == "connect" {
+			return connect(candidates[0])
+		}
+		item = candidates[0]
+		if name == "" || len(candidates) > 1 {
+			action := command
+			if action == "" {
+				action = "connect"
+			}
+			index, err := selectProfile(reader, candidates, action)
+			if err != nil || index < 0 {
+				return err
+			}
+			item = candidates[index]
+			if command == "" {
+				return connect(item)
+			}
+			if command == "delete" {
+				answer, err := prompt(reader, fmt.Sprintf("Delete profile %q? [y/N]", item.Name))
+				if err != nil || !strings.EqualFold(answer, "y") {
+					return err
+				}
+			}
+		}
 	}
 	original := item
 	if command != "delete" {
@@ -180,8 +216,29 @@ func run(args []string) error {
 	return update(path, command, original, item)
 }
 
-func find(profiles []profile, name string) int {
-	return slices.IndexFunc(profiles, func(item profile) bool { return item.Name == name })
+func findTargetProfiles(profiles []profile, name, group string, matchIP bool) []profile {
+	host := strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")
+	var names, hosts []profile
+	for _, item := range profiles {
+		if group != "" && item.groupName() != group {
+			continue
+		}
+		if item.Name == name {
+			names = append(names, item)
+		} else if matchIP && item.Host == host {
+			hosts = append(hosts, item)
+		}
+	}
+	if len(names) > 0 {
+		return names
+	}
+	return hosts
+}
+
+func findInGroup(profiles []profile, name, group string) int {
+	return slices.IndexFunc(profiles, func(item profile) bool {
+		return item.Name == name && (group == "" || item.groupName() == group)
+	})
 }
 
 func update(path, command string, original, item profile) error {
@@ -194,13 +251,18 @@ func update(path, command string, original, item profile) error {
 	if err != nil {
 		return err
 	}
-	index := find(profiles, item.Name)
+	index := findInGroup(profiles, item.Name, item.groupName())
 	if command == "add" {
 		if index >= 0 {
 			return fmt.Errorf("Profile %q already exists", item.Name)
 		}
 		profiles = append(profiles, item)
 	} else {
+		originalIndex := findInGroup(profiles, original.Name, original.groupName())
+		if command == "edit" && index >= 0 && index != originalIndex {
+			return fmt.Errorf("Profile %q already exists in group %q", item.Name, item.groupName())
+		}
+		index = originalIndex
 		if index < 0 || profiles[index] != original {
 			return errors.New("The profile changed in another process. Try again.")
 		}
@@ -361,7 +423,7 @@ func connect(item profile) error {
 		args = append(args, "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1")
 		env = append(os.Environ(),
 			"SSH_ASKPASS="+executable, "SSH_ASKPASS_REQUIRE=force",
-			askpassProfile+"="+item.Name, askpassEndpoint+"="+item.endpoint())
+			askpassProfile+"="+item.Name, askpassGroup+"="+item.groupName(), askpassEndpoint+"="+item.endpoint())
 	}
 	args = append(args, "-p", strconv.Itoa(item.Port), "-l", item.User, "--", item.Host)
 	cmd := exec.Command("ssh", args...)
