@@ -1,7 +1,12 @@
 # sshpass
+
+[![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8.svg)](https://go.dev/)
+[![OpenSSH 8.4+](https://img.shields.io/badge/OpenSSH-8.4%2B-brightgreen.svg)](https://www.openssh.org/releasenotes.html)
+[![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 `sshpass` 是一个用 Go 编写的 SSH 连接管理工具。为常用服务器保存具名配置后，运行 `sshpass`，用上下方向键选择配置并回车即可登录
 
-## 环境与依赖
+## 🖥️ 环境与依赖
 
 | 依赖 | 版本或要求 |
 | --- | --- |
@@ -19,7 +24,7 @@ ssh -V
 command -v stty
 ```
 
-## 构建与安装
+## 🛠️ 构建与安装
 
 在仓库根目录构建并运行。
 
@@ -30,7 +35,7 @@ go build -o sshpass .
 
 如需在任意目录直接运行 `sshpass`，执行 `go install .`，再将安装目录加入 `PATH`。安装目录由 `go env GOBIN` 指定，若该值为空，默认为 `$(go env GOPATH)/bin`。如果系统中已有同名命令，可以用 `command -v sshpass` 检查当前解析到的路径，或在仓库内用 `./sshpass` 显式运行本项目。
 
-## 使用
+## 🚀 使用
 
 ```sh
 ./sshpass add staging
@@ -50,7 +55,7 @@ go build -o sshpass .
 
 三个菜单均可用 **↑ / ↓** 移动、**Enter** 选择、**q** 退出。按 **/** 开始输入筛选词，可按配置名、分组、主机或用户名实时过滤，匹配不区分大小写。按 **Backspace** 删除最后一个字符，按 **Ctrl+U** 清除筛选并返回完整列表。标准输入来自管道时，可以按提示输入编号。编辑时，直接回车保留该字段的原值。通过菜单删除时输入 `y` 确认，直接回车取消。
 
-### 登录方式
+### 🔑 登录方式
 
 - **密码**：在认证提示直接回车使用默认的 `password`，然后输入账号密码。连接时程序通过 `SSH_ASKPASS` 向 OpenSSH 提供密码。
 - **私钥**：在认证提示输入 `key`，然后填写私钥路径，例如 `~/.ssh/id_ed25519`。配置保存的是文件路径。私钥由 OpenSSH 读取，如果私钥受口令保护，OpenSSH 可以通过已解锁的 `ssh-agent` 使用它，也可以在终端提示输入口令。
@@ -59,7 +64,7 @@ go build -o sshpass .
 
 连接使用 OpenSSH 的默认配置及程序指定的选项，因此 `~/.ssh/config` 中的主机别名和跳板机配置不会应用。OpenSSH 会记录首次连接的主机密钥，并在已记录的密钥发生变化时拒绝连接。
 
-## 配置与迁移
+## ⚙️ 配置与迁移
 
 | 路径 | 用途 |
 | --- | --- |
@@ -69,7 +74,7 @@ go build -o sshpass .
 
 配置文件和密钥文件的权限均为 `0600`。同时取得这两个文件的人可以解密密码。备份时应限制访问权限，密钥丢失后无法恢复原密码。
 
-## 开发与验证
+## 🧪 开发与验证
 
 - [main.go](main.go) 处理命令、配置增删改和 OpenSSH 调用。
 - [terminal.go](terminal.go) 管理终端模式和交互选择菜单。
@@ -82,3 +87,7 @@ go vet ./...
 ```
 
 测试使用临时配置和模拟的 SSH 客户端，无需访问真实服务器。
+
+## 📄 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
