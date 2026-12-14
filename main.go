@@ -80,12 +80,25 @@ func run(args []string) error {
 	}
 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Println("Usage: sshpass [list | add NAME | edit [NAME] | delete [NAME]]")
-		fmt.Println("       sshpass -c NAME/IP [-g GROUP] | -l | -a NAME | -e [NAME/IP [-g GROUP]] | -d [NAME/IP [-g GROUP]]")
+		fmt.Println("Usage: sshpass [-g GROUP] [list | add NAME | edit [NAME] | delete [NAME]]")
+		fmt.Println("       sshpass [-g GROUP] [-c NAME/IP | -l | -a NAME | -e [NAME/IP] | -d [NAME/IP]]")
 		return nil
 	}
 	command, name := "", ""
 	group := ""
+	if index := slices.Index(args, "-g"); index >= 0 {
+		if index+1 == len(args) {
+			return errors.New("Specify a group with -g GROUP")
+		}
+		group = strings.TrimSpace(args[index+1])
+		if group == "" || group == "-g" || strings.ContainsAny(args[index+1], "\r\n\t\x00\x1b") {
+			return errors.New("Specify a valid group with -g GROUP")
+		}
+		args = slices.Delete(slices.Clone(args), index, index+2)
+		if slices.Contains(args, "-g") {
+			return errors.New("Specify -g GROUP only once")
+		}
+	}
 	if len(args) > 0 {
 		command = args[0]
 	}
@@ -107,30 +120,24 @@ func run(args []string) error {
 	switch command {
 	case "", "list":
 		if len(args) > 1 {
-			return errors.New("Usage: sshpass [list]")
+			return errors.New("Usage: sshpass [-g GROUP] [list]")
 		}
 	case "add", "edit", "delete", "connect":
 		target := "NAME"
 		if matchIP {
-			target = "NAME/IP [-g GROUP]"
+			target = "NAME/IP"
 		}
 		optional := command == "edit" || command == "delete"
 		if optional {
 			target = "[" + target + "]"
 		}
-		usage := fmt.Errorf("Usage: sshpass %s %s", args[0], target)
+		usage := fmt.Errorf("Usage: sshpass [-g GROUP] %s %s", args[0], target)
 		switch {
 		case len(args) == 1 && optional:
-		case len(args) == 2, len(args) == 4 && matchIP:
+		case len(args) == 2:
 			name = args[1]
 			if name == "" || strings.ContainsAny(name, "\r\n\t") {
 				return usage
-			}
-			if len(args) == 4 {
-				group = strings.TrimSpace(args[3])
-				if args[2] != "-g" || group == "" || strings.ContainsAny(args[3], "\r\n\t") {
-					return usage
-				}
 			}
 		default:
 			return usage
@@ -154,6 +161,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if group != "" && name == "" {
+		profiles = slices.DeleteFunc(profiles, func(item profile) bool {
+			return item.groupName() != group
+		})
+	}
 	if command != "connect" {
 		slices.SortStableFunc(profiles, func(a, b profile) int {
 			return strings.Compare(a.groupName(), b.groupName())
@@ -161,15 +173,19 @@ func run(args []string) error {
 	}
 	reader := bufio.NewReader(os.Stdin)
 	if name == "" && len(profiles) == 0 {
-		fmt.Println("No SSH profiles. Run sshpass add NAME to create one.")
+		if group != "" {
+			fmt.Printf("No SSH profiles in group %q.\n", group)
+		} else {
+			fmt.Println("No SSH profiles. Run sshpass add NAME to create one.")
+		}
 		return nil
 	}
 	if command == "list" {
-		printProfiles(profiles)
+		printProfiles(profiles, false)
 		return nil
 	}
 
-	item := profile{Name: name, Port: 22}
+	item := profile{Name: name, Group: group, Port: 22}
 	if command != "add" {
 		candidates := profiles
 		if name != "" {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"unicode"
 )
 
@@ -60,22 +61,29 @@ func setTerminalMode(state string, afterRestore func(), args ...string) (func(),
 	}, nil
 }
 
-func printProfiles(profiles []profile) {
+func printProfiles(profiles []profile, showPort bool) {
+	writer := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	group := ""
 	for i, item := range profiles {
 		if item.groupName() != group {
+			_ = writer.Flush()
 			group = item.groupName()
 			fmt.Printf("[%s]\n", group)
 		}
-		fmt.Printf("%d. %s  %s\n", i+1, item.Name, item.endpoint())
+		if showPort {
+			fmt.Fprintf(writer, "%d.\t%s\t%s\n", i+1, item.Name, item.endpoint())
+		} else {
+			fmt.Fprintf(writer, "%d.\t%s\t%s@%s\n", i+1, item.Name, item.User, item.Host)
+		}
 	}
+	_ = writer.Flush()
 }
 
 func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int, error) {
 	state, interactive := terminalState()
 	output, err := os.Stderr.Stat()
 	if !interactive || err != nil || output.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "dumb" {
-		printProfiles(profiles)
+		printProfiles(profiles, true)
 		value, err := prompt(reader, fmt.Sprintf("Select a profile to %s by number (Enter to quit)", action))
 		if err != nil || value == "" {
 			return -1, err
@@ -100,6 +108,7 @@ func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int
 	var query []rune
 	searching := false
 	matches := matchingProfiles(profiles, "")
+	writer := tabwriter.NewWriter(os.Stderr, 0, 0, 2, ' ', 0)
 	for {
 		group := ""
 		renderedRows := 0
@@ -115,6 +124,7 @@ func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int
 		for i, index := range matches[first : first+rows] {
 			item := profiles[index]
 			if item.groupName() != group {
+				_ = writer.Flush()
 				group = item.groupName()
 				fmt.Fprintf(os.Stderr, "\r[%s]\n", group)
 				renderedRows++
@@ -123,9 +133,10 @@ func selectProfile(reader *bufio.Reader, profiles []profile, action string) (int
 			if first+i == selected {
 				marker = ">"
 			}
-			fmt.Fprintf(os.Stderr, "\r%s %d. %s  %s\n", marker, index+1, item.Name, item.endpoint())
+			fmt.Fprintf(writer, "\r%s %d.\t%s\t%s@%s\n", marker, index+1, item.Name, item.User, item.Host)
 			renderedRows++
 		}
+		_ = writer.Flush()
 
 		key, _, err := reader.ReadRune()
 		if err != nil {
