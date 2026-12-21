@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,7 +90,7 @@ set -eu
 	}
 	t.Setenv("PATH", dir)
 	item := profile{Name: "test", Host: "localhost", Port: 2222, User: "admin"}
-	if err := connect(item); err != nil {
+	if err := connect(item, "", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -185,7 +187,7 @@ set -eu
 	t.Setenv("PATH", dir)
 	t.Setenv("EXPECTED_PRIVATE_KEY", keyPath)
 	t.Setenv(askpassProfile, "")
-	if err := connect(item); err != nil {
+	if err := connect(item, "", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -338,6 +340,48 @@ func TestConnectWithoutTarget(t *testing.T) {
 	for _, args := range [][]string{{"-c"}, {"-c", "-g", "dev"}} {
 		if err := run(args); err != nil {
 			t.Fatalf("sshpass %v: %v", args, err)
+		}
+	}
+}
+
+func TestRemoteCommand(t *testing.T) {
+	isolateConfig(t)
+	path, err := configPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testStore(t, path)
+	item := profile{Name: "db", Group: "prod", Host: "192.0.2.1", Port: 22, User: "admin", PrivateKey: "/tmp/key"}
+	if err := s.update("add", profile{}, item); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("LOG", filepath.Join(dir, "args"))
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$LOG\"\nexit 37\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const command = `echo "$HOME" && id -g`
+	for _, tc := range []struct {
+		args []string
+		tty  bool
+	}{
+		{[]string{"-c", "db", command}, false},
+		{[]string{"-g", "prod", "-c", item.Host, "-t", command}, true},
+	} {
+		err := run(tc.args)
+		var status *exec.ExitError
+		if !errors.As(err, &status) || status.ExitCode() != 37 {
+			t.Fatalf("exit: %v", err)
+		}
+		data, err := os.ReadFile(os.Getenv("LOG"))
+		if err != nil || !strings.HasSuffix(string(data), "--\n"+item.Host+"\n"+command+"\n") || strings.Contains(string(data), "\n-t\n") != tc.tty {
+			t.Fatalf("ssh args: %q, %v", data, err)
+		}
+	}
+	for _, args := range [][]string{{"-c", "db", " "}, {"-c", "db", "-t"}, {"-c", "db", "df", "-h"}, {"-e", "db", "id"}} {
+		if err := run(args); err == nil || !strings.HasPrefix(err.Error(), "Usage:") {
+			t.Fatalf("%v: %v", args, err)
 		}
 	}
 }

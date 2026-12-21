@@ -93,10 +93,12 @@ func run(args []string) error {
 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println("Usage: sshpass [-g GROUP] [list | add NAME | edit [NAME] | delete [NAME]]")
-		fmt.Println("       sshpass [-g GROUP] [-c [NAME/IP] | -l | -a NAME | -e [NAME/IP] | -d [NAME/IP]]")
+		fmt.Println("       sshpass [-g GROUP] [-c [NAME/IP [[-t] COMMAND]] | -l | -a NAME | -e [NAME/IP] | -d [NAME/IP]]")
 		return nil
 	}
 	command, name := "", ""
+	var remoteCommand string
+	var tty bool
 	group := ""
 	if index := slices.Index(args, "-g"); index >= 0 {
 		if index+1 == len(args) {
@@ -143,11 +145,28 @@ func run(args []string) error {
 		if matchIP {
 			target = "NAME/IP"
 		}
+		if command == "connect" {
+			target += " [[-t] COMMAND]"
+		}
 		optional := command == "edit" || command == "delete"
 		if optional {
 			target = "[" + target + "]"
 		}
 		usage := fmt.Errorf("Usage: sshpass [-g GROUP] %s %s", args[0], target)
+		if command == "connect" && len(args) > 2 {
+			switch {
+			case len(args) == 3 && args[2] != "-t":
+				remoteCommand = args[2]
+			case len(args) == 4 && args[2] == "-t":
+				tty, remoteCommand = true, args[3]
+			default:
+				return usage
+			}
+			if strings.TrimSpace(remoteCommand) == "" {
+				return usage
+			}
+			args = args[:2]
+		}
 		switch {
 		case len(args) == 1 && optional:
 		case len(args) == 2:
@@ -215,7 +234,7 @@ func run(args []string) error {
 			return fmt.Errorf("Profile %q not found", name)
 		}
 		if command == "connect" {
-			return connect(connectionTarget(candidates, group))
+			return connect(connectionTarget(candidates, group), remoteCommand, tty)
 		}
 		item = candidates[0]
 		if name == "" || len(candidates) > 1 {
@@ -229,7 +248,7 @@ func run(args []string) error {
 			}
 			item = candidates[index]
 			if command == "" {
-				return connect(item)
+				return connect(item, "", false)
 			}
 			if command == "delete" {
 				answer, err := prompt(reader, fmt.Sprintf("Delete profile %q? [y/N]", item.Name))
@@ -422,7 +441,7 @@ func readPassword(reader *bufio.Reader, keep bool) (string, error) {
 	return readLine(reader)
 }
 
-func connect(item profile) error {
+func connect(item profile, remoteCommand string, tty bool) error {
 	args := []string{"-F", "/dev/null", "-o", "StrictHostKeyChecking=accept-new"}
 	var env []string
 	if item.PrivateKey != "" {
@@ -438,7 +457,13 @@ func connect(item profile) error {
 			"SSH_ASKPASS="+executable, "SSH_ASKPASS_REQUIRE=force",
 			askpassProfile+"="+item.Name, askpassGroup+"="+item.groupName(), askpassEndpoint+"="+item.endpoint())
 	}
+	if tty {
+		args = append(args, "-t")
+	}
 	args = append(args, "-p", strconv.Itoa(item.Port), "-l", item.User, "--", item.Host)
+	if remoteCommand != "" {
+		args = append(args, remoteCommand)
+	}
 	cmd := exec.Command("ssh", args...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
