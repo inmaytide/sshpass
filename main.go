@@ -37,6 +37,10 @@ func (item profile) groupName() string {
 	return "default"
 }
 
+func (item profile) matchesGroup(query string) bool {
+	return query == "" || strings.Contains(strings.ToLower(item.groupName()), strings.ToLower(query))
+}
+
 func (item profile) endpoint() string {
 	return fmt.Sprintf("%s@%s:%d", item.User, item.Host, item.Port)
 }
@@ -163,7 +167,7 @@ func run(args []string) error {
 	}
 	if group != "" && name == "" {
 		profiles = slices.DeleteFunc(profiles, func(item profile) bool {
-			return item.groupName() != group
+			return !item.matchesGroup(group)
 		})
 	}
 	if command != "connect" {
@@ -198,7 +202,7 @@ func run(args []string) error {
 			return fmt.Errorf("Profile %q not found", name)
 		}
 		if command == "connect" {
-			return connect(candidates[0])
+			return connect(connectionTarget(candidates, group))
 		}
 		item = candidates[0]
 		if name == "" || len(candidates) > 1 {
@@ -232,11 +236,20 @@ func run(args []string) error {
 	return update(path, command, original, item)
 }
 
+func connectionTarget(candidates []profile, group string) profile {
+	for _, item := range candidates {
+		if item.groupName() == group {
+			return item
+		}
+	}
+	return candidates[0]
+}
+
 func findTargetProfiles(profiles []profile, name, group string, matchIP bool) []profile {
 	host := strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")
 	var names, hosts []profile
 	for _, item := range profiles {
-		if group != "" && item.groupName() != group {
+		if !item.matchesGroup(group) {
 			continue
 		}
 		if item.Name == name {

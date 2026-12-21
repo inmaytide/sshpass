@@ -170,3 +170,22 @@ set -eu
 		t.Fatal(err)
 	}
 }
+
+func TestGroupFilter(t *testing.T) {
+	profiles := []profile{
+		{Name: "db", Group: "cn-Production", Host: "192.0.2.1"},
+		{Name: "db", Group: "prod"},
+		{Name: "db"},
+	}
+	got := findTargetProfiles(profiles, "db", "prod", true)
+	if len(got) != 2 || connectionTarget(got, "prod") != profiles[1] || connectionTarget(got, "PRO") != profiles[0] {
+		t.Fatalf("unexpected group selection: %v", got)
+	}
+	got = findTargetProfiles(profiles, "192.0.2.1", "N-PRO", true)
+	if len(got) != 1 || got[0] != profiles[0] {
+		t.Fatalf("unexpected host selection: %v", got)
+	}
+	if !profiles[2].matchesGroup("FAU") || !profiles[0].matchesGroup("") || findInGroup(profiles, "db", "PRO") != -1 {
+		t.Fatal("unexpected default, empty or exact group matching")
+	}
+}
