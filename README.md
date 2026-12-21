@@ -4,68 +4,101 @@
 [![OpenSSH 8.4+](https://img.shields.io/badge/OpenSSH-8.4%2B-brightgreen.svg)](https://www.openssh.org/releasenotes.html)
 [![License MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`sshpass` 是一个用 Go 编写的 SSH 连接管理工具。为常用服务器保存具名配置后，运行 `sshpass`，用上下方向键选择配置并回车即可登录
+`sshpass` 是一款用 Go 编写的 SSH 连接管理工具。给常用服务器起个名字，保存连接信息后，就能从菜单中选择服务器登录，也可以按名称或 IP 直接连接。
 
-## 🖥️ 环境与依赖
+## 🚀 快速开始
 
-| 依赖 | 版本或要求 |
-| --- | --- |
-| 操作系统 | macOS 或 Linux |
-| Go | 1.22 或更高版本，用于从源码构建和运行测试。项目仅使用 Go 标准库。 |
-| OpenSSH 客户端 | 8.4 或更高版本，运行时需要 `ssh` 位于 `PATH` 中。<br/>8.4 引入了自动传递密码所用的 `SSH_ASKPASS_REQUIRE`。参见 [OpenSSH 发布说明](https://www.openssh.org/releasenotes.html)。 |
-| `stty` | 系统自带版本即可，运行时需要位于 `PATH` 中，用于方向键菜单和关闭密码输入回显。 |
-| SSH 服务端 | 目标账号需要允许所选认证方式。使用私钥时，服务端需已为该账号授权对应公钥。 |
+在 macOS 或 Linux 上，准备好 Go 1.22+、OpenSSH 8.4+ 和 `stty`，然后在仓库根目录执行以下命令。
 
-检查本机依赖。
+```sh
+go build -o sshpass .
+./sshpass add staging
+./sshpass
+```
+
+按提示填写 `staging` 的连接信息。保存后，在菜单中用 **↑ / ↓** 选中 `staging`，按 **Enter** 登录。
+
+| 提示项 | 填写说明 | 默认值 |
+| --- | --- | --- |
+| `Host` | 服务器的主机名或 IP 地址 | 必填 |
+| `Port` | SSH 端口 | `22` |
+| `Username` | 远程登录用户名 | 必填 |
+| `Group` | 分组名称 | `default` |
+| `Authentication` | 输入 `password` 使用密码，或输入 `key` 使用私钥 | `password` |
+
+有默认值的字段可直接按 **Enter**。选择认证方式后，按提示输入密码或私钥路径。
+
+### 安装到 PATH
+
+如需在任意目录运行 `sshpass`，请在仓库根目录执行 `go install .`，并将安装目录加入 `PATH`。运行 `go env GOBIN` 可查看安装目录。若输出为空，默认目录为 `$(go env GOPATH)/bin`。
+
+下文示例使用 `sshpass`。如果只在本地构建了程序，请在仓库根目录使用 `./sshpass`。如果系统中已有同名命令，可用 `command -v sshpass` 核对路径。
+
+### 检查环境
 
 ```sh
 go version
 ssh -V
 command -v stty
-```
-
-## 🛠️ 构建与安装
-
-在仓库根目录构建并运行。
-
-```sh
-go build -o sshpass .
 ./sshpass --help
 ```
 
-如需在任意目录直接运行 `sshpass`，执行 `go install .`，再将安装目录加入 `PATH`。安装目录由 `go env GOBIN` 指定，若该值为空，默认为 `$(go env GOPATH)/bin`。如果系统中已有同名命令，可以用 `command -v sshpass` 检查当前解析到的路径，或在仓库内用 `./sshpass` 显式运行本项目。
+- **构建与测试**需要 Go 1.22 或更高版本。项目使用纯 Go 驱动 `modernc.org/sqlite`，无需安装 SQLite 或启用 CGO。
+- **运行时**需确保 `PATH` 中有 `ssh` 和 `stty`。自动传递密码依赖 [OpenSSH 8.4](https://www.openssh.org/releasenotes.html) 引入的 `SSH_ASKPASS_REQUIRE`。系统自带的 `stty` 用于菜单导航和关闭密码回显。
+- **服务端**需允许目标账号使用所选认证方式。使用私钥时，请先为该账号授权对应的公钥。
 
-## 🚀 使用
-
-```sh
-./sshpass add staging
-./sshpass
-```
-
-新增时依次输入 `Host`、`Port`、`Username`、`Group` 和 `Authentication (password/key)`。端口直接回车使用 `22`，分组直接回车使用 `default`。已有配置未设置分组时也归入 `default`。交互式终端中的密码输入不会回显。
+## 🛠️ 命令速查
 
 | 命令 | 用途 |
 | --- | --- |
-| `sshpass` | 打开配置菜单并连接 |
+| `sshpass` / `sshpass -c` | 打开配置菜单并连接 |
 | `sshpass -c NAME/IP [-g GROUP]` | 按名称或 IP 直接连接已保存的配置 |
 | `sshpass list` / `sshpass -l` | 列出配置名称和连接地址 |
 | `sshpass add NAME` / `sshpass -a NAME` | 创建具名配置 |
 | `sshpass edit [NAME]` / `sshpass -e [NAME/IP]` | 编辑配置，省略目标时从菜单选择 |
-| `sshpass delete [NAME]` / `sshpass -d [NAME/IP]` | 删除配置，省略目标时从菜单选择并确认，指定目标时直接删除 |
+| `sshpass delete [NAME]` / `sshpass -d [NAME/IP]` | 删除配置，省略目标时从菜单选择 |
 | `sshpass --help` | 查看用法 |
 
-`sshpass -c NAME/IP -g GROUP` 在匹配的分组内查找。省略 `-g` 时，`-c` 按配置文件中的顺序选取第一条匹配项。匹配时优先查找配置名称，再按主机地址查找。不同分组可以使用相同的配置名称。同类候选中，直接连接优先选择分组名完全一致的配置，否则按配置文件顺序选择第一条。
+> **删除前请核对目标。** 指定名称或 IP 时，程序会直接删除匹配的配置。通过菜单删除时，输入 `y` 确认，直接按 **Enter** 取消。
 
-`-g GROUP` 可放在命令前或后，按分组名做不区分大小写的子串匹配。例如，`sshpass -l -g prod` 可列出 `Production` 和 `cn-prod` 的配置。连接菜单、编辑和删除使用相同的筛选规则。新增时，`-g GROUP` 设置分组提示的默认值。
+### 分组与匹配顺序
 
-三个菜单均可用 **↑ / ↓** 移动、**Enter** 选择、**q** 退出。按 **/** 开始输入筛选词，可按配置名、分组、主机或用户名实时过滤，匹配不区分大小写。按 **Backspace** 删除最后一个字符，按 **Ctrl+U** 清除筛选并返回完整列表。标准输入来自管道时，可以按提示输入编号。编辑时，直接回车保留该字段的原值。通过菜单删除时输入 `y` 确认，直接回车取消。
+不同分组可以使用相同的配置名。未设置分组的旧配置归入 `default`。可在命令前后使用 `-g GROUP` 限定查找范围。
 
-### 🔑 登录方式
+```sh
+sshpass -l -g prod
+sshpass -c staging -g prod
+```
 
-- **密码**：在认证提示直接回车使用默认的 `password`，然后输入账号密码。连接时程序通过 `SSH_ASKPASS` 向 OpenSSH 提供密码。
-- **私钥**：在认证提示输入 `key`，然后填写私钥路径，例如 `~/.ssh/id_ed25519`。配置保存的是文件路径。私钥由 OpenSSH 读取，如果私钥受口令保护，OpenSSH 可以通过已解锁的 `ssh-agent` 使用它，也可以在终端提示输入口令。
+第一条命令列出分组名包含 `prod` 的配置，例如 `Production` 和 `cn-prod`。筛选时忽略大小写，连接菜单、编辑和删除也遵循这一规则。新增配置时，`-g` 用于设置分组的默认值。
 
-已有密码配置可通过 `sshpass edit [NAME]` 切换到私钥认证。此操作会清除原配置中的账号密码。以后切回密码认证时需要重新输入密码。
+第二条命令在筛选结果中直接连接 `staging`。当多条配置匹配时，`-c` 按以下顺序选择目标。
+
+1. 先按配置名查找，找不到时再按主机地址查找。
+2. 在同类匹配项中，优先选择分组名与 `-g` 参数完全一致的配置。
+3. 如果未指定 `-g`，或没有完全匹配的分组，则按配置保存顺序选择第一条匹配项。
+
+### 菜单操作
+
+连接、编辑和删除菜单共用以下快捷键。
+
+| 按键 | 操作 |
+| --- | --- |
+| **↑ / ↓** | 上下移动 |
+| **Enter** | 选中当前配置 |
+| **/** | 开始输入筛选词，按配置名、分组、主机或用户名实时筛选，忽略大小写 |
+| **Backspace** | 删除最后一个字符 |
+| **Ctrl+U** | 清空筛选词，恢复列表 |
+| **q** | 退出菜单 |
+
+标准输入来自管道时，可按提示输入编号。编辑配置时，直接按 **Enter** 保留当前字段的值。
+
+## 🔑 登录方式
+
+- **密码登录**（`password`）为默认方式。交互式终端不会回显密码。连接时，程序通过 `SSH_ASKPASS` 将密码传给 OpenSSH。
+- **私钥登录**（`key`）只保存私钥路径，例如 `~/.ssh/id_ed25519`。OpenSSH 负责读取私钥。如果私钥受口令保护，可通过 `ssh-agent` 使用已解锁的私钥，或按终端提示输入口令。
+
+使用 `sshpass edit [NAME]` 从密码登录切换到私钥登录时，程序会清除已保存的账号密码。切回密码登录时，需重新输入密码。
 
 连接使用 OpenSSH 的默认配置及程序指定的选项，因此 `~/.ssh/config` 中的主机别名和跳板机配置不会应用。OpenSSH 会记录首次连接的主机密钥，并在已记录的密钥发生变化时拒绝连接。
 
@@ -73,11 +106,29 @@ go build -o sshpass .
 
 | 路径 | 用途 |
 | --- | --- |
-| `~/.sshpass/profiles.json` | 保存配置、私钥路径或使用 AES-256-GCM 加密后的密码 |
+| `~/.sshpass/profiles.db` | 保存配置、私钥路径或使用 AES-256-GCM 加密后的密码 |
 | `~/.sshpass/key` | 有密码需要保存时随机生成的本地加密密钥 |
-| `~/.sshpass/profiles.lock` | 串行化配置写入 |
 
-配置文件和密钥文件的权限均为 `0600`。同时取得这两个文件的人可以解密密码。备份时应限制访问权限，密钥丢失后无法恢复原密码。
+### 备份与恢复
+
+备份前请退出所有正在写入配置的进程，同时保存 `profiles.db` 和 `key`（如有）。两个文件的权限均为 `0600`。
+
+> **请限制备份的访问权限。** 同时持有数据库和密钥的人可以解密密码。丢失密钥后，无法从数据库恢复原密码。
+
+### 从旧版本升级
+
+升级前请退出旧版本，升级后请勿交替使用新旧版本。首次访问配置时，程序会自动导入旧数据。若两份旧配置内容冲突，程序会中止导入。
+
+| 旧配置位置 | 导入成功后的处理 |
+| --- | --- |
+| `~/.sshpass/profiles.json` | 保留原文件作为升级前的备份 |
+| 系统配置目录下的 `sshpass/profiles.json` | 移除包含明文密码的旧文件 |
+
+导入成功后，程序只使用数据库。**如果删除数据库，下次启动时程序会重新导入仍保留的旧备份。**
+
+### 存储细节
+
+程序通过 SQLite 事务处理并发写入，增删改只涉及目标记录。配置名和主机地址均已建立索引。列出配置时无需解密密码，编辑或使用密码登录时只解密选中的记录。旧版的 `profiles.lock` 已停用。
 
 ## 🧪 开发与验证
 

@@ -67,7 +67,12 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		profiles, err := load(path)
+		store, err := openStore(path)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		profiles, err := store.search(name, false)
 		if err != nil {
 			return err
 		}
@@ -79,13 +84,16 @@ func run(args []string) error {
 		if item.PrivateKey != "" || item.endpoint() != os.Getenv(askpassEndpoint) {
 			return errors.New("SSH profile endpoint or authentication method has changed")
 		}
+		if err := store.decrypt(&item); err != nil {
+			return err
+		}
 		_, err = fmt.Fprintln(os.Stdout, item.Password)
 		return err
 	}
 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Println("Usage: sshpass [-g GROUP] [list | add NAME | edit [NAME] | delete [NAME]]")
-		fmt.Println("       sshpass [-g GROUP] [-c NAME/IP | -l | -a NAME | -e [NAME/IP] | -d [NAME/IP]]")
+		fmt.Println("       sshpass [-g GROUP] [-c [NAME/IP] | -l | -a NAME | -e [NAME/IP] | -d [NAME/IP]]")
 		return nil
 	}
 	command, name := "", ""
@@ -109,6 +117,10 @@ func run(args []string) error {
 	matchIP := false
 	switch command {
 	case "-c":
+		if len(args) == 1 {
+			command = ""
+			break
+		}
 		command, matchIP = "connect", true
 	case "-l":
 		command = "list"
@@ -154,16 +166,17 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	legacyDir, err := os.UserConfigDir()
+	store, err := openStore(path)
 	if err != nil {
 		return err
 	}
-	if err := migrate(path, legacyDir); err != nil {
-		return fmt.Errorf("Migrate SSH profiles: %w", err)
-	}
-	profiles, err := load(path)
-	if err != nil {
-		return err
+	defer store.Close()
+	var profiles []profile
+	if command != "add" {
+		profiles, err = store.search(name, matchIP)
+		if err != nil {
+			return err
+		}
 	}
 	if group != "" && name == "" {
 		profiles = slices.DeleteFunc(profiles, func(item profile) bool {
@@ -227,13 +240,18 @@ func run(args []string) error {
 		}
 	}
 	original := item
+	if command == "edit" {
+		if err := store.decrypt(&item); err != nil {
+			return err
+		}
+	}
 	if command != "delete" {
 		item, err = readProfile(reader, item)
 		if err != nil {
 			return err
 		}
 	}
-	return update(path, command, original, item)
+	return store.update(command, original, item)
 }
 
 func connectionTarget(candidates []profile, group string) profile {
@@ -268,40 +286,6 @@ func findInGroup(profiles []profile, name, group string) int {
 	return slices.IndexFunc(profiles, func(item profile) bool {
 		return item.Name == name && (group == "" || item.groupName() == group)
 	})
-}
-
-func update(path, command string, original, item profile) error {
-	unlock, err := lockConfig(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	profiles, err := load(path)
-	if err != nil {
-		return err
-	}
-	index := findInGroup(profiles, item.Name, item.groupName())
-	if command == "add" {
-		if index >= 0 {
-			return fmt.Errorf("Profile %q already exists", item.Name)
-		}
-		profiles = append(profiles, item)
-	} else {
-		originalIndex := findInGroup(profiles, original.Name, original.groupName())
-		if command == "edit" && index >= 0 && index != originalIndex {
-			return fmt.Errorf("Profile %q already exists in group %q", item.Name, item.groupName())
-		}
-		index = originalIndex
-		if index < 0 || profiles[index] != original {
-			return errors.New("The profile changed in another process. Try again.")
-		}
-		if command == "delete" {
-			profiles = slices.Delete(profiles, index, index+1)
-		} else {
-			profiles[index] = item
-		}
-	}
-	return save(path, profiles)
 }
 
 func prompt(reader *bufio.Reader, label string) (string, error) {
